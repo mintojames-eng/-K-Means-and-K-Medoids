@@ -21,8 +21,6 @@ from sklearn.metrics import (
     calinski_harabasz_score
 )
 
-from sklearn_extra.cluster import KMedoids
-
 
 # ============================================================
 # PAGE CONFIGURATION
@@ -54,7 +52,7 @@ st.divider()
 
 
 # ============================================================
-# LOAD DATASET
+# LOAD IRIS DATASET
 # ============================================================
 
 iris = load_iris()
@@ -95,12 +93,6 @@ k = st.sidebar.slider(
     min_value=2,
     max_value=6,
     value=3
-)
-
-st.sidebar.info(
-    "The Iris dataset contains 3 naturally occurring "
-    "species. K = 3 is therefore used as the main "
-    "cluster configuration."
 )
 
 
@@ -157,8 +149,7 @@ st.dataframe(
 st.header("2. Data Preprocessing")
 
 st.write(
-    "The species/target column is excluded from clustering. "
-    "Only numerical features are used."
+    "The Species column is not used during clustering."
 )
 
 missing_values = df.isnull().sum().sum()
@@ -170,7 +161,6 @@ else:
         "Missing values found: "
         + str(missing_values)
     )
-
 
 st.write("### Features Used")
 
@@ -233,7 +223,7 @@ ax.set_ylabel(
 )
 
 ax.set_title(
-    "Elbow Method"
+    "Elbow Method for K-Means"
 )
 
 ax.set_xticks(
@@ -244,9 +234,10 @@ ax.grid(True)
 
 st.pyplot(fig)
 
-
 st.info(
-    "The elbow point is around K = 3 for the Iris dataset."
+    "For the Iris dataset, K = 3 is a suitable choice "
+    "because the elbow occurs around K = 3 and the dataset "
+    "contains three natural species."
 )
 
 
@@ -303,7 +294,7 @@ ax.set_ylabel(
 )
 
 ax.set_title(
-    "Silhouette Score vs Number of Clusters"
+    "Silhouette Score vs K"
 )
 
 ax.set_xticks(
@@ -315,7 +306,7 @@ ax.grid(True)
 st.pyplot(fig)
 
 st.dataframe(
-    silhouette_df,
+    silhouette_df.round(4),
     use_container_width=True
 )
 
@@ -334,7 +325,161 @@ X_pca = pca.fit_transform(
 
 
 # ============================================================
-# FUNCTION - K-MEANS
+# CUSTOM K-MEDOIDS FUNCTION
+# ============================================================
+
+def kmedoids_algorithm(
+    X,
+    n_clusters,
+    max_iterations=100
+):
+
+    n_samples = X.shape[0]
+
+    # --------------------------------------------------------
+    # Initial medoids
+    # --------------------------------------------------------
+
+    rng = np.random.RandomState(42)
+
+    medoid_indices = rng.choice(
+        n_samples,
+        n_clusters,
+        replace=False
+    )
+
+    medoid_indices = np.sort(
+        medoid_indices
+    )
+
+
+    # --------------------------------------------------------
+    # Calculate distance matrix
+    # --------------------------------------------------------
+
+    distance_matrix = np.zeros(
+        (n_samples, n_samples)
+    )
+
+    for i in range(n_samples):
+
+        for j in range(n_samples):
+
+            distance_matrix[i, j] = np.linalg.norm(
+                X[i] - X[j]
+            )
+
+
+    # --------------------------------------------------------
+    # Main K-Medoids algorithm
+    # --------------------------------------------------------
+
+    for iteration in range(max_iterations):
+
+        old_medoids = medoid_indices.copy()
+
+
+        # ----------------------------------------------------
+        # Assign points to nearest medoid
+        # ----------------------------------------------------
+
+        distances_to_medoids = (
+            distance_matrix[
+                :,
+                medoid_indices
+            ]
+        )
+
+        labels = np.argmin(
+            distances_to_medoids,
+            axis=1
+        )
+
+
+        # ----------------------------------------------------
+        # Update medoids
+        # ----------------------------------------------------
+
+        new_medoids = []
+
+        for cluster in range(n_clusters):
+
+            cluster_points = np.where(
+                labels == cluster
+            )[0]
+
+            if len(cluster_points) == 0:
+
+                new_medoids.append(
+                    medoid_indices[cluster]
+                )
+
+                continue
+
+
+            best_medoid = cluster_points[0]
+
+            best_cost = float("inf")
+
+
+            for candidate in cluster_points:
+
+                cost = np.sum(
+                    distance_matrix[
+                        candidate,
+                        cluster_points
+                    ]
+                )
+
+                if cost < best_cost:
+
+                    best_cost = cost
+
+                    best_medoid = candidate
+
+
+            new_medoids.append(
+                best_medoid
+            )
+
+
+        medoid_indices = np.array(
+            new_medoids
+        )
+
+
+        # ----------------------------------------------------
+        # Check convergence
+        # ----------------------------------------------------
+
+        if np.array_equal(
+            old_medoids,
+            medoid_indices
+        ):
+
+            break
+
+
+    # Final cluster assignment
+
+    distances_to_medoids = (
+        distance_matrix[
+            :,
+            medoid_indices
+        ]
+    )
+
+    labels = np.argmin(
+        distances_to_medoids,
+        axis=1
+    )
+
+
+    return labels, medoid_indices
+
+
+# ============================================================
+# RUN K-MEANS FUNCTION
 # ============================================================
 
 def run_kmeans(k):
@@ -377,22 +522,17 @@ def run_kmeans(k):
 
 
 # ============================================================
-# FUNCTION - K-MEDOIDS
+# RUN K-MEDOIDS FUNCTION
 # ============================================================
 
 def run_kmedoids(k):
 
-    model = KMedoids(
-        n_clusters=k,
-        metric="euclidean",
-        random_state=42
+    labels, medoid_indices = (
+        kmedoids_algorithm(
+            X_scaled,
+            k
+        )
     )
-
-    labels = model.fit_predict(
-        X_scaled
-    )
-
-    medoid_indices = model.medoid_indices_
 
     medoids = X_scaled[
         medoid_indices
@@ -414,7 +554,6 @@ def run_kmedoids(k):
     )
 
     return (
-        model,
         labels,
         medoid_indices,
         medoids,
@@ -425,7 +564,7 @@ def run_kmedoids(k):
 
 
 # ============================================================
-# K-MEANS SECTION
+# K-MEANS
 # ============================================================
 
 if algorithm == "K-Means":
@@ -451,18 +590,21 @@ if algorithm == "K-Means":
     col1, col2, col3 = st.columns(3)
 
     with col1:
+
         st.metric(
             "Silhouette Score",
             round(silhouette, 4)
         )
 
     with col2:
+
         st.metric(
             "Davies-Bouldin Index",
             round(db, 4)
         )
 
     with col3:
+
         st.metric(
             "Calinski-Harabasz",
             round(ch, 4)
@@ -470,7 +612,7 @@ if algorithm == "K-Means":
 
 
     # --------------------------------------------------------
-    # PCA VISUALIZATION
+    # PCA
     # --------------------------------------------------------
 
     st.subheader(
@@ -485,7 +627,7 @@ if algorithm == "K-Means":
         figsize=(9, 6)
     )
 
-    scatter = ax.scatter(
+    ax.scatter(
         X_pca[:, 0],
         X_pca[:, 1],
         c=labels,
@@ -529,8 +671,10 @@ if algorithm == "K-Means":
         "K-Means Centroids"
     )
 
-    centroids_original = scaler.inverse_transform(
-        centroids
+    centroids_original = (
+        scaler.inverse_transform(
+            centroids
+        )
     )
 
     centroid_df = pd.DataFrame(
@@ -539,16 +683,12 @@ if algorithm == "K-Means":
     )
 
     centroid_df.index = [
-        "Cluster 0",
-        "Cluster 1",
-        "Cluster 2",
-        "Cluster 3",
-        "Cluster 4",
-        "Cluster 5"
-    ][:k]
+        "Cluster " + str(i)
+        for i in range(k)
+    ]
 
     st.dataframe(
-        centroid_df,
+        centroid_df.round(3),
         use_container_width=True
     )
 
@@ -561,9 +701,11 @@ if algorithm == "K-Means":
         "Cluster Distribution"
     )
 
-    cluster_counts = pd.Series(
-        labels
-    ).value_counts().sort_index()
+    cluster_counts = (
+        pd.Series(labels)
+        .value_counts()
+        .sort_index()
+    )
 
     cluster_counts.index = [
         "Cluster " + str(i)
@@ -575,23 +717,13 @@ if algorithm == "K-Means":
     )
 
 
-    # --------------------------------------------------------
-    # INTERPRETATION
-    # --------------------------------------------------------
-
-    st.subheader(
-        "K-Means Interpretation"
-    )
-
-    st.write(
-        "K-Means assigns each observation to the nearest "
-        "centroid. The centroid represents the mean position "
-        "of all observations belonging to that cluster."
+    st.success(
+        "K-Means clustering completed successfully."
     )
 
 
 # ============================================================
-# K-MEDOIDS SECTION
+# K-MEDOIDS
 # ============================================================
 
 elif algorithm == "K-Medoids":
@@ -599,7 +731,6 @@ elif algorithm == "K-Medoids":
     st.header("6. K-Medoids Clustering")
 
     (
-        kmedoids,
         labels,
         medoid_indices,
         medoids,
@@ -613,31 +744,36 @@ elif algorithm == "K-Medoids":
     # METRICS
     # --------------------------------------------------------
 
-    st.subheader("Evaluation Metrics")
+    st.subheader(
+        "Evaluation Metrics"
+    )
 
     col1, col2, col3 = st.columns(3)
 
     with col1:
+
         st.metric(
             "Silhouette Score",
             round(silhouette, 4)
         )
 
     with col2:
+
         st.metric(
             "Davies-Bouldin Index",
             round(db, 4)
         )
 
     with col3:
+
         st.metric(
-            "Calinski-Harabasz",
+            "Calinski-Harabasz Index",
             round(ch, 4)
         )
 
 
     # --------------------------------------------------------
-    # PCA VISUALIZATION
+    # PCA
     # --------------------------------------------------------
 
     st.subheader(
@@ -696,11 +832,11 @@ elif algorithm == "K-Medoids":
         "K-Medoids"
     )
 
-    medoids_original = X.iloc[
-        medoid_indices
-    ]
-
-    medoids_original = medoids_original.copy()
+    medoids_original = (
+        features.iloc[
+            medoid_indices
+        ]
+    ).copy()
 
     medoids_original.index = [
         "Medoid " + str(i)
@@ -711,7 +847,6 @@ elif algorithm == "K-Medoids":
         medoids_original,
         use_container_width=True
     )
-
 
     st.write(
         "Medoid indices:",
@@ -727,9 +862,11 @@ elif algorithm == "K-Medoids":
         "Cluster Distribution"
     )
 
-    cluster_counts = pd.Series(
-        labels
-    ).value_counts().sort_index()
+    cluster_counts = (
+        pd.Series(labels)
+        .value_counts()
+        .sort_index()
+    )
 
     cluster_counts.index = [
         "Cluster " + str(i)
@@ -741,28 +878,18 @@ elif algorithm == "K-Medoids":
     )
 
 
-    # --------------------------------------------------------
-    # INTERPRETATION
-    # --------------------------------------------------------
-
-    st.subheader(
-        "K-Medoids Interpretation"
-    )
-
-    st.write(
-        "K-Medoids selects actual observations from the dataset "
-        "as cluster representatives. Therefore, medoids are "
-        "real data points rather than calculated averages."
+    st.success(
+        "K-Medoids clustering completed successfully."
     )
 
     st.info(
-        "K-Medoids is generally more robust to outliers "
-        "than K-Means."
+        "Unlike K-Means, K-Medoids uses actual observations "
+        "as representatives of clusters."
     )
 
 
 # ============================================================
-# COMPARISON SECTION
+# COMPARE BOTH
 # ============================================================
 
 else:
@@ -771,7 +898,10 @@ else:
         "7. K-Means vs K-Medoids Comparison"
     )
 
-    # Run K-Means
+
+    # --------------------------------------------------------
+    # K-MEANS
+    # --------------------------------------------------------
 
     (
         kmeans,
@@ -783,10 +913,11 @@ else:
     ) = run_kmeans(k)
 
 
-    # Run K-Medoids
+    # --------------------------------------------------------
+    # K-MEDOIDS
+    # --------------------------------------------------------
 
     (
-        kmedoids,
         kmedoids_labels,
         medoid_indices,
         medoids,
@@ -835,10 +966,6 @@ else:
     # --------------------------------------------------------
     # METRIC CARDS
     # --------------------------------------------------------
-
-    st.subheader(
-        "Performance Summary"
-    )
 
     col1, col2 = st.columns(2)
 
@@ -924,7 +1051,7 @@ else:
     col1, col2 = st.columns(2)
 
 
-    # K-Means plot
+    # K-Means
 
     with col1:
 
@@ -953,26 +1080,17 @@ else:
             label="Centroids"
         )
 
-        ax.set_xlabel(
-            "PC1"
-        )
-
-        ax.set_ylabel(
-            "PC2"
-        )
-
-        ax.set_title(
-            "K-Means"
-        )
+        ax.set_xlabel("PC1")
+        ax.set_ylabel("PC2")
+        ax.set_title("K-Means")
 
         ax.legend()
-
         ax.grid(True)
 
         st.pyplot(fig)
 
 
-    # K-Medoids plot
+    # K-Medoids
 
     with col2:
 
@@ -1001,20 +1119,11 @@ else:
             label="Medoids"
         )
 
-        ax.set_xlabel(
-            "PC1"
-        )
-
-        ax.set_ylabel(
-            "PC2"
-        )
-
-        ax.set_title(
-            "K-Medoids"
-        )
+        ax.set_xlabel("PC1")
+        ax.set_ylabel("PC2")
+        ax.set_title("K-Medoids")
 
         ax.legend()
-
         ax.grid(True)
 
         st.pyplot(fig)
@@ -1025,26 +1134,25 @@ else:
     # --------------------------------------------------------
 
     st.subheader(
-        "Comparison Interpretation"
+        "Interpretation"
     )
 
     st.write(
         """
-        **Silhouette Score:** Higher values indicate better
-        defined and separated clusters.
+        **Silhouette Score:** Higher is better.
 
-        **Davies-Bouldin Index:** Lower values indicate better
-        clustering.
+        **Davies-Bouldin Index:** Lower is better.
 
-        **Calinski-Harabasz Index:** Higher values indicate
-        better separated and compact clusters.
+        **Calinski-Harabasz Index:** Higher is better.
 
-        **K-Means:** Uses calculated centroids based on the mean
-        of observations.
+        K-Means calculates cluster centroids using the mean
+        position of the observations.
 
-        **K-Medoids:** Uses actual observations as cluster
-        representatives and is generally more resistant to
-        outliers.
+        K-Medoids selects actual observations from the dataset
+        as cluster representatives.
+
+        K-Medoids is generally less sensitive to outliers than
+        K-Means.
         """
     )
 
